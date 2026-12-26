@@ -41,7 +41,7 @@ import okhttp3.Response;
  * 域名在站点 JSON 的 ext 字段里修改（不打包换域名）：
  *   "ext": "https://www.libvio.to"      （不写 ext 时使用下方默认域名）
  */
-public class Libvio extends Spider {
+public class NewLibvio extends Spider {
 
     // 默认域名（ext 未配置时的兜底）
     private static final String DEFAULT_BASE = "https://www.libvio.to";
