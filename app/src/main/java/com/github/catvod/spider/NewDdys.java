@@ -68,7 +68,7 @@ import okhttp3.Response;
  *   "ext": "https://ddys.app|ddys_protect_xxx=yyy"        —— 兼容你旧版写法：手动塞 Cookie 先用着，
  *                                                          失效后也会自动走 WebView 领新票兜底
  */
-public class DdysWeb extends Spider {
+public class NewDdysWeb extends Spider {
 
     private static final String TAG = "DdysWeb";
     private static final String DEFAULT_SITE = "https://ddys.app";
