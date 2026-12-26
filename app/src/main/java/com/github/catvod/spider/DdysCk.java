@@ -95,7 +95,6 @@ public class DdysCk extends Spider {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("User-Agent", Util.CHROME);
         headers.put("Referer", siteUrl + "/");
-        headers.put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
         if (!cookie.isEmpty()) headers.put("Cookie", cookie);
         return headers;
     }
@@ -117,57 +116,86 @@ public class DdysCk extends Spider {
         return body;
     }
 
+    /* ==================== 出错可视化兜底（绝不向 TVBox 抛异常导致笼统“抓取失败”） ==================== */
+
+    private String errorResult(String method, Exception e) {
+        String msg = method + " 出错: " + (e == null ? "unknown" : String.valueOf(e.getMessage()));
+        try {
+            android.util.Log.e("DdysCk", msg, e);
+        } catch (Throwable ignored) {
+        }
+        List<Vod> list = new ArrayList<>();
+        list.add(new Vod("https://ddys.app/", "【DdysCk报错】" + msg, "", "请截图或复制本行文字发给开发者"));
+        List<Class> classes = new ArrayList<>();
+        classes.add(new Class("/category/movie", "电影"));
+        classes.add(new Class("/category/drama", "剧集"));
+        return Result.string(classes, list);
+    }
+
     /* ==================== 首页 ==================== */
 
     @Override
     public String homeContent(boolean filter) throws Exception {
-        Document doc = Jsoup.parse(fetch("/"));
-        List<Class> classes = new ArrayList<>();
-        Set<String> seen = new LinkedHashSet<>();
-        for (Element a : doc.select("a[href*=/category/]")) {
-            String path = a.attr("href").replace(siteUrl, "").replaceAll("/+$", "");
-            String name = a.text().trim();
-            // 只保留一级分类（形如 /category/movie），避免把几十个子分类全堆进频道列表
-            if (path.matches("/category/[^/]+") && !name.isEmpty() && seen.add(path)) {
-                classes.add(new Class(path, name));
+        try {
+            Document doc = Jsoup.parse(fetch("/"));
+            List<Class> classes = new ArrayList<>();
+            Set<String> seen = new LinkedHashSet<>();
+            for (Element a : doc.select("a[href*=/category/]")) {
+                String path = a.attr("href").replace(siteUrl, "").replaceAll("/+$", "");
+                String name = a.text().trim();
+                // 只保留一级分类（形如 /category/movie），避免把几十个子分类全堆进频道列表
+                if (path.matches("/category/[^/]+") && !name.isEmpty() && seen.add(path)) {
+                    classes.add(new Class(path, name));
+                }
             }
+            if (classes.isEmpty()) {
+                classes.add(new Class("/category/movie", "电影"));
+                classes.add(new Class("/category/drama", "剧集"));
+                classes.add(new Class("/category/airing", "连载剧集"));
+            }
+            List<Vod> list = parsePostList(doc);
+            if (list.size() > 30) list = list.subList(0, 30);
+            return Result.string(classes, list);
+        } catch (Exception e) {
+            return errorResult("首页", e);
         }
-        if (classes.isEmpty()) {
-            classes.add(new Class("/category/movie", "电影"));
-            classes.add(new Class("/category/drama", "剧集"));
-            classes.add(new Class("/category/airing", "连载剧集"));
-        }
-        List<Vod> list = parsePostList(doc);
-        if (list.size() > 30) list = list.subList(0, 30);
-        return Result.string(classes, list);
     }
 
     @Override
     public String homeVideoContent() throws Exception {
-        Document doc = Jsoup.parse(fetch("/"));
-        List<Vod> list = parsePostList(doc);
-        return list.isEmpty() ? "" : Result.string(list.get(0));
+        try {
+            Document doc = Jsoup.parse(fetch("/"));
+            List<Vod> list = parsePostList(doc);
+            return list.isEmpty() ? "" : Result.string(list.get(0));
+        } catch (Exception e) {
+            return errorResult("推荐", e);
+        }
     }
 
     /* ==================== 分类列表 ==================== */
 
     @Override
     public String categoryContent(String tid, String pg, boolean filter, HashMap<String, String> extend) throws Exception {
-        String path = tid + (pg == null || pg.isEmpty() || "1".equals(pg) ? "/" : "/page/" + pg + "/");
-        Document doc = Jsoup.parse(fetch(path));
-        List<Vod> list = parsePostList(doc);
-        int page = parseInt(pg, 1), count = page;
-        for (Element a : doc.select("a[href*=/page/]")) {
-            Matcher m = Pattern.compile("/page/(\\d+)/").matcher(a.attr("href"));
-            if (m.find()) count = Math.max(count, Integer.parseInt(m.group(1)));
+        try {
+            String path = tid + (pg == null || pg.isEmpty() || "1".equals(pg) ? "/" : "/page/" + pg + "/");
+            Document doc = Jsoup.parse(fetch(path));
+            List<Vod> list = parsePostList(doc);
+            int page = parseInt(pg, 1), count = page;
+            for (Element a : doc.select("a[href*=/page/]")) {
+                Matcher m = Pattern.compile("/page/(\\d+)/").matcher(a.attr("href"));
+                if (m.find()) count = Math.max(count, Integer.parseInt(m.group(1)));
+            }
+            return Result.get().vod(list).page(page, count, Math.max(1, list.size()), count * Math.max(1, list.size())).string();
+        } catch (Exception e) {
+            return errorResult("分类" + tid, e);
         }
-        return Result.get().vod(list).page(page, count, Math.max(1, list.size()), count * Math.max(1, list.size())).string();
     }
 
     /* ==================== 详情（文章页即详情+播放） ==================== */
 
     @Override
     public String detailContent(List<String> ids) throws Exception {
+        try {
         String id = ids.get(0);
         Document doc = Jsoup.parse(fetch(id));
 
@@ -230,30 +258,37 @@ public class DdysCk extends Spider {
             vod.setVodPlayUrl(TextUtils.join("$$$", playUrls));
         }
         return Result.string(vod);
+        } catch (Exception e) {
+            return errorResult("详情", e);
+        }
     }
 
     /* ==================== 搜索（兼容分类卡片与搜索页纯文字卡片） ==================== */
 
     @Override
     public String searchContent(String key, boolean quick) throws Exception {
-        Document doc = Jsoup.parse(fetch("/?s=" + URLEncoder.encode(key, "UTF-8")));
-        LinkedHashMap<String, Vod> map = new LinkedHashMap<>();
-        for (Element box : doc.select("article")) {
-            Element title = box.selectFirst(".post-box-title a, h2.post-title a, h3.post-title a, .entry-header a[rel=bookmark]");
-            if (title == null) continue;
-            String id = box.attr("data-href").trim();
-            if (id.isEmpty()) id = title.attr("href").trim();
-            String name = title.text().trim();
-            if (id.isEmpty() || name.isEmpty() || map.containsKey(id)) continue;
+        try {
+            Document doc = Jsoup.parse(fetch("/?s=" + URLEncoder.encode(key, "UTF-8")));
+            LinkedHashMap<String, Vod> map = new LinkedHashMap<>();
+            for (Element box : doc.select("article")) {
+                Element title = box.selectFirst(".post-box-title a, h2.post-title a, h3.post-title a, .entry-header a[rel=bookmark]");
+                if (title == null) continue;
+                String id = box.attr("data-href").trim();
+                if (id.isEmpty()) id = title.attr("href").trim();
+                String name = title.text().trim();
+                if (id.isEmpty() || name.isEmpty() || map.containsKey(id)) continue;
 
-            String pic = picFromStyle(box.selectFirst(".post-box-image"));
-            String remark = text(box, ".post-box-meta");
-            if (remark.isEmpty()) remark = text(box, ".entry-content p");
-            if (remark.isEmpty()) remark = text(box, ".meta_date time");
-            if (remark.length() > 30) remark = remark.substring(0, 30) + "...";
-            map.put(id, new Vod(id, name, pic, remark));
+                String pic = picFromStyle(box.selectFirst(".post-box-image"));
+                String remark = text(box, ".post-box-meta");
+                if (remark.isEmpty()) remark = text(box, ".entry-content p");
+                if (remark.isEmpty()) remark = text(box, ".meta_date time");
+                if (remark.length() > 30) remark = remark.substring(0, 30) + "...";
+                map.put(id, new Vod(id, name, pic, remark));
+            }
+            return Result.string(new ArrayList<>(map.values()));
+        } catch (Exception e) {
+            return errorResult("搜索", e);
         }
-        return Result.string(new ArrayList<>(map.values()));
     }
 
     /* ==================== 播放 ==================== */
